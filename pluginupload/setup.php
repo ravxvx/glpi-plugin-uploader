@@ -2,18 +2,21 @@
 
 /**
  * Plugin Uploader - GLPI 11 / 12
- * Install or update GLPI plugins by uploading a .zip / .tar.gz / .tgz file in the browser.
+ * Install or update GLPI plugins by uploading a .zip / .tar.gz / .tgz file in the browser,
+ * or straight from GitHub repositories (one plugin or all at once).
  * Only users with "Setup > General" update rights (Super-Admin) can use it.
  * Settings page: Setup > Plugins > Plugin Uploader (wrench icon).
  */
 
-define('PLUGIN_PLUGINUPLOAD_VERSION', '1.0.2');
+define('PLUGIN_PLUGINUPLOAD_VERSION', '1.1.0');
 
 function plugin_init_pluginupload()
 {
     global $PLUGIN_HOOKS;
 
     $PLUGIN_HOOKS['csrf_compliant']['pluginupload'] = true;
+    // The optional GitHub token is stored encrypted by GLPI.
+    $PLUGIN_HOOKS['secured_configs']['pluginupload'] = ['github_token'];
 
     if (!Plugin::isPluginActive('pluginupload')) {
         return;

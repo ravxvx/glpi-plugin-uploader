@@ -23,6 +23,9 @@ class Installer
     public string $plugin_license = '';
     public string $plugin_homepage = '';
 
+    /** Plugin state in GLPI before this install (null = not known to GLPI yet). */
+    public ?int $previous_state = null;
+
     /**
      * @return string|null error message, or null on success
      */
@@ -38,19 +41,48 @@ class Installer
             return 'Upload failed (error code ' . (int) $file['error'] . ').';
         }
 
-        $name = strtolower((string) $file['name']);
-        if (str_ends_with($name, '.zip')) {
-            $type = 'zip';
-        } elseif (str_ends_with($name, '.tar.gz') || str_ends_with($name, '.tgz')) {
-            $type = 'tar.gz';
-        } elseif (str_ends_with($name, '.tar.bz2')) {
-            $type = 'tar.bz2';
-        } elseif (str_ends_with($name, '.tar')) {
-            $type = 'tar';
-        } else {
+        $type = self::archiveType((string) $file['name']);
+        if ($type === null) {
             return 'Allowed archive types: .zip, .tar.gz, .tgz, .tar.bz2, .tar';
         }
 
+        return $this->installArchive(
+            static fn (string $dest): bool => move_uploaded_file($file['tmp_name'], $dest),
+            $type
+        );
+    }
+
+    /**
+     * Install from an archive already on disk (e.g. downloaded from GitHub).
+     * The file is moved into a work folder and deleted afterwards.
+     *
+     * @return string|null error message, or null on success
+     */
+    public function installFromFile(string $path, string $type): ?string
+    {
+        return $this->installArchive(
+            static fn (string $dest): bool => @rename($path, $dest) || (@copy($path, $dest) && @unlink($path)),
+            $type
+        );
+    }
+
+    public static function archiveType(string $filename): ?string
+    {
+        $name = strtolower($filename);
+        return match (true) {
+            str_ends_with($name, '.zip')                                  => 'zip',
+            str_ends_with($name, '.tar.gz'), str_ends_with($name, '.tgz') => 'tar.gz',
+            str_ends_with($name, '.tar.bz2')                              => 'tar.bz2',
+            str_ends_with($name, '.tar')                                  => 'tar',
+            default                                                       => null,
+        };
+    }
+
+    /**
+     * @param callable(string): bool $place puts the archive at the given path
+     */
+    private function installArchive(callable $place, string $type): ?string
+    {
         if (!is_dir(GLPI_MARKETPLACE_DIR) || !is_writable(GLPI_MARKETPLACE_DIR)) {
             return 'GLPI cannot write to the plugin folder ' . GLPI_MARKETPLACE_DIR
                 . '. Fix it once on the server: chown -R www-data:www-data ' . GLPI_MARKETPLACE_DIR;
@@ -63,8 +95,8 @@ class Installer
 
         try {
             $archive = $work . '/upload.' . $type;
-            if (!move_uploaded_file($file['tmp_name'], $archive)) {
-                return 'Cannot read the uploaded file.';
+            if (!$place($archive)) {
+                return 'Cannot read the plugin archive.';
             }
 
             $error = $this->extract($archive, $type, $work . '/x');
@@ -311,6 +343,7 @@ class Installer
     {
         $plugin = new Plugin();
         if ($plugin->getFromDBbyDir($this->plugin_key)) {
+            $this->previous_state = (int) $plugin->fields['state'];
             $input = [
                 'id'       => $plugin->fields['id'],
                 'name'     => $this->plugin_name,
